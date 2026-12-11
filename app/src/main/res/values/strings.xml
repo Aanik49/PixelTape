@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">PixelTape</string>
+    <string name="channel_name">Recording</string>
+    <string name="notif_title">PixelTape is recording</string>
+    <string name="notif_paused">Recording paused</string>
+    <string name="notif_stop">Stop</string>
+    <string name="notif_pause">Pause</string>
+    <string name="notif_resume">Resume</string>
+    <string name="tile_label">Record screen</string>
+    <string name="ball_notif_title">Floating ball is on</string>
+    <string name="ball_turn_off">Turn off</string>
+    <string name="notif_shot">Taking screenshot</string>
+    <string name="shot_saved">Screenshot saved</string>
+</resources>

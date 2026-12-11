@@ -1,0 +1,211 @@
+package com.pixeltape.app
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import com.pixeltape.app.RecorderState.Phase
+import com.pixeltape.app.ui.HomeScreen
+import com.pixeltape.app.ui.PixelTapeTheme
+import com.pixeltape.app.ui.PlayerScreen
+import com.pixeltape.app.ui.Pt
+import com.pixeltape.app.ui.RecordingsScreen
+import com.pixeltape.app.ui.SettingsScreen
+import com.pixeltape.app.ui.ToolsScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+class MainActivity : ComponentActivity() {
+    // Set by the Quick Settings tile; consumed once by the screen.
+    private var autoRecord by mutableStateOf(false)
+    private var autoShot by mutableStateOf(false)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        autoRecord = intent.getBooleanExtra(EXTRA_AUTO_RECORD, false)
+        autoShot = intent.getBooleanExtra(EXTRA_AUTO_SHOT, false)
+        setContent {
+            PixelTapeTheme { AppRoot(autoRecord, autoShot) { autoRecord = false; autoShot = false } }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        autoRecord = intent.getBooleanExtra(EXTRA_AUTO_RECORD, false)
+        autoShot = intent.getBooleanExtra(EXTRA_AUTO_SHOT, false)
+    }
+
+    companion object {
+        const val EXTRA_AUTO_RECORD = "auto_record"
+        const val EXTRA_AUTO_SHOT = "auto_shot"
+    }
+}
+
+private enum class Tab(val label: String, val icon: ImageVector) {
+    Home("Home", Icons.Default.Home),
+    Recordings("Recordings", Icons.Default.PlayArrow),
+    Tools("Tools", Icons.Default.Build),
+    Settings("Settings", Icons.Default.Settings),
+}
+
+@Composable
+private fun AppRoot(autoRecord: Boolean, autoShot: Boolean, onAutoHandled: () -> Unit) {
+    val ctx = LocalContext.current
+    val phase by RecorderState.phase.collectAsState()
+    val error by RecorderState.lastError.collectAsState()
+    var settings by remember { mutableStateOf(Settings.load(ctx)) }
+    var tab by remember { mutableIntStateOf(0) }
+    var recordings by remember { mutableStateOf(emptyList<Recording>()) }
+    var reload by remember { mutableIntStateOf(0) }
+    var playing by remember { mutableStateOf<Recording?>(null) }
+    // What the next capture consent is for, and whether to return to the previous app afterwards.
+    var shotMode by remember { mutableStateOf(false) }
+    var fromOutside by remember { mutableStateOf(false) }
+
+    fun update(s: Settings) { settings = s; Settings.save(ctx, s) }
+
+    // Reload the list when a recording finishes or one is deleted.
+    LaunchedEffect(phase, reload) {
+        if (phase == Phase.IDLE) recordings = withContext(Dispatchers.IO) { Recordings.load(ctx) }
+    }
+
+    val capture = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val data = r.data
+        if (r.resultCode == Activity.RESULT_OK && data != null) {
+            val intent = if (shotMode) RecorderService.screenshotIntent(ctx, r.resultCode, data)
+            else RecorderService.startIntent(ctx, r.resultCode, data, settings)
+            ContextCompat.startForegroundService(ctx, intent)
+        }
+        // Started from the ball or tile: hand the screen back to whatever the user was doing.
+        if (fromOutside) (ctx as? Activity)?.moveTaskToBack(true)
+        fromOutside = false
+    }
+
+    fun requestCapture() {
+        capture.launch(ctx.getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
+    }
+
+    // Microphone and notification permissions first; capture consent comes after, so the
+    // foreground service never starts with a mic type it is not allowed to use.
+    val perms = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        if (settings.mic && result[Manifest.permission.RECORD_AUDIO] == false) update(settings.copy(mic = false))
+        requestCapture()
+    }
+
+    fun onShotClick() { shotMode = true; requestCapture() }
+
+    fun onRecordClick() {
+        shotMode = false
+        val needed = buildList {
+            if (settings.mic) add(Manifest.permission.RECORD_AUDIO)
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+        }.filter { ContextCompat.checkSelfPermission(ctx, it) != PackageManager.PERMISSION_GRANTED }
+        if (needed.isEmpty()) requestCapture() else perms.launch(needed.toTypedArray())
+    }
+
+    LaunchedEffect(autoRecord, autoShot) {
+        if (autoRecord || autoShot) {
+            onAutoHandled()
+            fromOutside = true
+            if (phase == Phase.IDLE) { if (autoShot) onShotClick() else onRecordClick() }
+        }
+    }
+
+    val overlay = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (android.provider.Settings.canDrawOverlays(ctx)) {
+            update(settings.copy(ball = true))
+            ContextCompat.startForegroundService(ctx, BallService.startIntent(ctx))
+        }
+    }
+
+    fun setBall(on: Boolean) {
+        when {
+            !on -> { update(settings.copy(ball = false)); ctx.startService(BallService.quitIntent(ctx)) }
+            android.provider.Settings.canDrawOverlays(ctx) -> {
+                update(settings.copy(ball = true))
+                ContextCompat.startForegroundService(ctx, BallService.startIntent(ctx))
+            }
+            else -> overlay.launch(
+                Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:" + ctx.packageName))
+            )
+        }
+    }
+
+    // The ball can be turned off from its notification; pick that up when the app is shown again.
+    LifecycleResumeEffect(Unit) {
+        settings = Settings.load(ctx)
+        onPauseOrDispose { }
+    }
+    LaunchedEffect(Unit) {
+        if (settings.ball && android.provider.Settings.canDrawOverlays(ctx)) {
+            ContextCompat.startForegroundService(ctx, BallService.startIntent(ctx))
+        }
+    }
+
+    fun send(action: String) { ctx.startService(RecorderService.actionIntent(ctx, action)) }
+
+    Scaffold(
+        containerColor = Pt.Bg,
+        bottomBar = {
+            NavigationBar(containerColor = Pt.Card) {
+                Tab.entries.forEachIndexed { i, t ->
+                    NavigationBarItem(tab == i, { tab = i }, { Icon(t.icon, t.label) }, label = { Text(t.label) })
+                }
+            }
+        },
+    ) { pad ->
+        val m = Modifier.fillMaxSize().padding(pad)
+        androidx.compose.foundation.layout.Box(m) {
+            when (Tab.entries[tab]) {
+                Tab.Home -> HomeScreen(
+                    phase, settings, error, recordings,
+                    onRecord = ::onRecordClick,
+                    onPause = { send(RecorderService.ACTION_PAUSE) },
+                    onResume = { send(RecorderService.ACTION_RESUME) },
+                    onStop = { send(RecorderService.ACTION_STOP) },
+                    onMic = { update(settings.copy(mic = it)) },
+                    onScreenshot = ::onShotClick,
+                    onSeeAll = { tab = Tab.Recordings.ordinal },
+                    onPlay = { playing = it },
+                    onChanged = { reload++ },
+                )
+                Tab.Recordings -> RecordingsScreen(recordings, { playing = it }) { reload++ }
+                Tab.Tools -> ToolsScreen(recordings) { reload++ }
+                Tab.Settings -> SettingsScreen(settings, ::update, ::setBall)
+            }
+        }
+    }
+    playing?.let { PlayerScreen(it) { playing = null } }
+}
