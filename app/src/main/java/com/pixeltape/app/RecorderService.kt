@@ -44,6 +44,8 @@ class RecorderService : Service() {
     private var outputUri: Uri? = null
     private var shotReader: ImageReader? = null
     private var settings = Settings()
+    private var countdownView: android.widget.TextView? = null
+    private var deviceAudio: DeviceAudioRecorder? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -61,7 +63,9 @@ class RecorderService : Service() {
     private fun start(intent: Intent) {
         if (RecorderState.phase.value != Phase.IDLE) return
         settings = Settings(
-            mic = intent.getBooleanExtra(EXTRA_MIC, false),
+            // Device audio replaces the mic: MediaRecorder carries only one audio track.
+            deviceAudio = Build.VERSION.SDK_INT >= 29 && intent.getBooleanExtra(EXTRA_DEVICE_AUDIO, false),
+            mic = intent.getBooleanExtra(EXTRA_MIC, false) && !intent.getBooleanExtra(EXTRA_DEVICE_AUDIO, false),
             shortSide = intent.getIntExtra(EXTRA_SHORT_SIDE, 720),
             fps = intent.getIntExtra(EXTRA_FPS, 30),
             countdown = intent.getBooleanExtra(EXTRA_COUNTDOWN, false),
@@ -69,7 +73,7 @@ class RecorderService : Service() {
         // Android 14+ requires the foreground service to be running with the mediaProjection type
         // before getMediaProjection() is called.
         var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-        if (settings.mic) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        if (settings.mic || settings.deviceAudio) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
         ServiceCompat.startForeground(this, NOTIF_ID, notification(getString(R.string.notif_title), paused = false), type)
 
         val data = IntentCompat.getParcelableExtra(intent, EXTRA_DATA, Intent::class.java)
@@ -174,10 +178,43 @@ class RecorderService : Service() {
     }
 
     private fun countdown(left: Int) {
-        if (left == 0) return begin()
+        if (left == 0) { hideCountdown(); return begin() }
         RecorderState.setPhase(Phase.COUNTDOWN)
         notify(notification("Recording starts in $left…", paused = false))
+        showCountdown(left)
         handler.postDelayed({ countdown(left - 1) }, 1000)
+    }
+
+    /** Big number in the middle of the screen. Needs the overlay permission; without it the notification and a toast still show. */
+    private fun showCountdown(n: Int) {
+        if (!android.provider.Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "Recording in $n…", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val view = countdownView ?: android.widget.TextView(this).apply {
+            textSize = 120f
+            setTextColor(android.graphics.Color.WHITE)
+            setShadowLayer(12f, 0f, 0f, android.graphics.Color.BLACK)
+            gravity = android.view.Gravity.CENTER
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setBackgroundColor(0x66000000)
+        }.also {
+            val lp = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT,
+            )
+            getSystemService(WindowManager::class.java).addView(it, lp)
+            countdownView = it
+        }
+        view.text = n.toString()
+    }
+
+    private fun hideCountdown() {
+        countdownView?.let { runCatching { getSystemService(WindowManager::class.java).removeView(it) } }
+        countdownView = null
     }
 
     private fun begin() {
@@ -192,6 +229,9 @@ class RecorderService : Service() {
                 rec.surface, null, null,
             )
             rec.start()
+            if (Build.VERSION.SDK_INT >= 29 && settings.deviceAudio) {
+                deviceAudio = DeviceAudioRecorder(mp, java.io.File(cacheDir, "device_audio.m4a")).also { it.start() }
+            }
             RecorderState.setPhase(Phase.RECORDING)
             notify(notification(getString(R.string.notif_title), paused = false))
         } catch (e: Exception) {
@@ -203,6 +243,7 @@ class RecorderService : Service() {
     private fun pause() {
         if (RecorderState.phase.value != Phase.RECORDING) return
         recorder?.pause()
+        if (Build.VERSION.SDK_INT >= 29) deviceAudio?.paused = true
         RecorderState.setPhase(Phase.PAUSED)
         notify(notification(getString(R.string.notif_paused), paused = true))
     }
@@ -210,12 +251,14 @@ class RecorderService : Service() {
     private fun resume() {
         if (RecorderState.phase.value != Phase.PAUSED) return
         recorder?.resume()
+        if (Build.VERSION.SDK_INT >= 29) deviceAudio?.paused = false
         RecorderState.setPhase(Phase.RECORDING)
         notify(notification(getString(R.string.notif_title), paused = false))
     }
 
     private fun stop() {
         handler.removeCallbacksAndMessages(null)
+        hideCountdown()
         when {
             RecorderState.phase.value == Phase.IDLE && recorder == null -> {}
             recorder == null -> cleanup(deleteOutput = true) // stopped during countdown: nothing recorded
@@ -235,6 +278,7 @@ class RecorderService : Service() {
 
     private fun fail(message: String) {
         handler.removeCallbacksAndMessages(null)
+        hideCountdown()
         cleanup(deleteOutput = true)
         RecorderState.setError(message)
         RecorderState.setPhase(Phase.IDLE)
@@ -244,6 +288,9 @@ class RecorderService : Service() {
 
     private fun cleanup(deleteOutput: Boolean) {
         shotReader?.close(); shotReader = null
+        val audioOk = Build.VERSION.SDK_INT >= 29 && deviceAudio?.stop() == true
+        val audioFile = deviceAudio?.file
+        deviceAudio = null
         display?.release(); display = null
         recorder?.release(); recorder = null
         projection?.stop(); projection = null
@@ -254,9 +301,44 @@ class RecorderService : Service() {
             if (deleteOutput) {
                 contentResolver.delete(uri, null, null)
             } else {
+                // shortcut: merging runs on the calling thread, fine for clips up to a few minutes; move to a worker for long ones.
+                if (audioOk && audioFile != null) runCatching { muxDeviceAudio(uri, audioFile) }
                 // Publish the file only after it is finalized.
                 contentResolver.update(uri, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
             }
+        }
+        audioFile?.delete()
+    }
+
+    /** Adds the captured device audio as a second track of the recorded video, rewriting the file in place. */
+    private fun muxDeviceAudio(video: Uri, audio: java.io.File) {
+        val merged = java.io.File(cacheDir, "merged.mp4")
+        val ve = android.media.MediaExtractor()
+        val ae = android.media.MediaExtractor()
+        val muxer = android.media.MediaMuxer(merged.path, android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        try {
+            contentResolver.openFileDescriptor(video, "r")!!.use { ve.setDataSource(it.fileDescriptor) }
+            ae.setDataSource(audio.path)
+            val vt = (0 until ve.trackCount).first { ve.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)!!.startsWith("video/") }
+            ve.selectTrack(vt); ae.selectTrack(0)
+            val vo = muxer.addTrack(ve.getTrackFormat(vt))
+            val ao = muxer.addTrack(ae.getTrackFormat(0))
+            muxer.start()
+            for ((ex, out) in listOf(ve to vo, ae to ao)) {
+                val buf = java.nio.ByteBuffer.allocate(1 shl 20)
+                val info = android.media.MediaCodec.BufferInfo()
+                while (true) {
+                    val n = ex.readSampleData(buf, 0)
+                    if (n < 0) break
+                    info.set(0, n, ex.sampleTime, ex.sampleFlags)
+                    muxer.writeSampleData(out, buf, info)
+                    ex.advance()
+                }
+            }
+            muxer.stop()
+            contentResolver.openOutputStream(video, "wt")!!.use { o -> merged.inputStream().use { it.copyTo(o) } }
+        } finally {
+            ve.release(); ae.release(); muxer.release(); merged.delete()
         }
     }
 
@@ -354,6 +436,7 @@ class RecorderService : Service() {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_DATA = "data"
         const val EXTRA_MIC = "mic"
+        const val EXTRA_DEVICE_AUDIO = "device_audio"
         const val EXTRA_SHORT_SIDE = "short_side"
         const val EXTRA_FPS = "fps"
         const val EXTRA_COUNTDOWN = "countdown"
@@ -364,7 +447,7 @@ class RecorderService : Service() {
         fun startIntent(ctx: Context, resultCode: Int, data: Intent, s: Settings) =
             Intent(ctx, RecorderService::class.java).setAction(ACTION_START)
                 .putExtra(EXTRA_RESULT_CODE, resultCode).putExtra(EXTRA_DATA, data)
-                .putExtra(EXTRA_MIC, s.mic).putExtra(EXTRA_SHORT_SIDE, s.shortSide)
+                .putExtra(EXTRA_MIC, s.mic).putExtra(EXTRA_DEVICE_AUDIO, s.deviceAudio).putExtra(EXTRA_SHORT_SIDE, s.shortSide)
                 .putExtra(EXTRA_FPS, s.fps).putExtra(EXTRA_COUNTDOWN, s.countdown)
 
         fun screenshotIntent(ctx: Context, resultCode: Int, data: Intent) =

@@ -43,6 +43,7 @@ import com.pixeltape.app.ui.PlayerScreen
 import com.pixeltape.app.ui.Pt
 import com.pixeltape.app.ui.RecordingsScreen
 import com.pixeltape.app.ui.SettingsScreen
+import com.pixeltape.app.ui.Tool
 import com.pixeltape.app.ui.ToolsScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -120,16 +121,35 @@ private fun AppRoot(autoRecord: Boolean, autoShot: Boolean, onAutoHandled: () ->
     // Microphone and notification permissions first; capture consent comes after, so the
     // foreground service never starts with a mic type it is not allowed to use.
     val perms = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        if (settings.mic && result[Manifest.permission.RECORD_AUDIO] == false) update(settings.copy(mic = false))
+        if (result[Manifest.permission.RECORD_AUDIO] == false) update(settings.copy(mic = false, deviceAudio = false))
         requestCapture()
     }
+
+    // Facecam and Brush draw over other apps, so they need the overlay permission; the user taps again after granting it.
+    val facecamOn by FacecamService.isOn.collectAsState()
+    val camPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) FacecamService.toggle(ctx) }
+    fun overlayGranted(): Boolean {
+        if (android.provider.Settings.canDrawOverlays(ctx)) return true
+        ctx.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:" + ctx.packageName)))
+        return false
+    }
+    fun onFacecam() {
+        when {
+            facecamOn -> FacecamService.toggle(ctx)
+            !overlayGranted() -> {}
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED -> FacecamService.toggle(ctx)
+            else -> camPerm.launch(Manifest.permission.CAMERA)
+        }
+    }
+    fun onBrush() { if (overlayGranted()) BrushService.start(ctx) }
+    var toolRequest by remember { mutableStateOf<Tool?>(null) }
 
     fun onShotClick() { shotMode = true; requestCapture() }
 
     fun onRecordClick() {
         shotMode = false
         val needed = buildList {
-            if (settings.mic) add(Manifest.permission.RECORD_AUDIO)
+            if (settings.mic || settings.deviceAudio) add(Manifest.permission.RECORD_AUDIO)
             if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
         }.filter { ContextCompat.checkSelfPermission(ctx, it) != PackageManager.PERMISSION_GRANTED }
         if (needed.isEmpty()) requestCapture() else perms.launch(needed.toTypedArray())
@@ -195,14 +215,18 @@ private fun AppRoot(autoRecord: Boolean, autoShot: Boolean, onAutoHandled: () ->
                     onPause = { send(RecorderService.ACTION_PAUSE) },
                     onResume = { send(RecorderService.ACTION_RESUME) },
                     onStop = { send(RecorderService.ACTION_STOP) },
-                    onMic = { update(settings.copy(mic = it)) },
+                    onMic = { update(settings.copy(mic = it, deviceAudio = settings.deviceAudio && !it)) },
+                    onDeviceAudio = { update(settings.copy(deviceAudio = it, mic = settings.mic && !it)) },
+                    facecamOn = facecamOn,
+                    onFacecam = ::onFacecam,
+                    onTool = { toolRequest = it; tab = Tab.Tools.ordinal },
                     onScreenshot = ::onShotClick,
                     onSeeAll = { tab = Tab.Recordings.ordinal },
                     onPlay = { playing = it },
                     onChanged = { reload++ },
                 )
                 Tab.Recordings -> RecordingsScreen(recordings, { playing = it }) { reload++ }
-                Tab.Tools -> ToolsScreen(recordings) { reload++ }
+                Tab.Tools -> ToolsScreen(recordings, toolRequest, { toolRequest = null }, ::onBrush) { reload++ }
                 Tab.Settings -> SettingsScreen(settings, ::update, ::setBall)
             }
         }

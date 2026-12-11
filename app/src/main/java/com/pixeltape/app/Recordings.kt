@@ -18,7 +18,7 @@ data class Recording(
     val shortSide: Int,
     val isVideo: Boolean = true,
 ) {
-    val mime get() = if (isVideo) "video/mp4" else "image/png"
+    val mime get() = if (isVideo) "video/mp4" else if (name.endsWith(".gif", ignoreCase = true)) "image/gif" else "image/png"
 }
 
 object Recordings {

@@ -70,6 +70,10 @@ fun HomeScreen(
     onResume: () -> Unit,
     onStop: () -> Unit,
     onMic: (Boolean) -> Unit,
+    onDeviceAudio: (Boolean) -> Unit,
+    facecamOn: Boolean,
+    onFacecam: () -> Unit,
+    onTool: (Tool) -> Unit,
     onScreenshot: () -> Unit,
     onSeeAll: () -> Unit,
     onPlay: (Recording) -> Unit,
@@ -86,20 +90,24 @@ fun HomeScreen(
         error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Pill("🔊  Device audio", Modifier.weight(1f), enabled = false) {}
+                // Capturing other apps' audio needs Android 10+.
+                Pill(
+                    "🔊  Device audio${if (settings.deviceAudio) " · On" else ""}", Modifier.weight(1f),
+                    enabled = android.os.Build.VERSION.SDK_INT >= 29,
+                ) { onDeviceAudio(!settings.deviceAudio) }
                 MicPill(settings.mic, Modifier.weight(1f), onMic)
             }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Tile("📷", "Facecam", soon = true, Modifier.weight(1f))
+                Tile("📷", if (facecamOn) "Facecam · On" else "Facecam", soon = false, Modifier.weight(1f), onFacecam)
                 Tile("📸", "Screenshot", soon = false, Modifier.weight(1f), onScreenshot)
             }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Tile("✂️", "Video Editor", soon = true, Modifier.weight(1f))
-                Tile("GIF", "GIF Maker", soon = true, Modifier.weight(1f))
+                Tile("✂️", "Video Editor", soon = false, Modifier.weight(1f)) { onTool(Tool.Trim) }
+                Tile("GIF", "GIF Maker", soon = false, Modifier.weight(1f)) { onTool(Tool.Gif) }
             }
         }
         item {
@@ -277,41 +285,6 @@ private fun share(ctx: Context, r: Recording) {
     val send = Intent(Intent.ACTION_SEND).setType(r.mime).putExtra(Intent.EXTRA_STREAM, r.uri)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     ctx.startActivity(Intent.createChooser(send, null))
-}
-
-@Composable
-fun ToolsScreen(recordings: List<Recording>, onChanged: () -> Unit) {
-    var picking by remember { mutableStateOf(false) }
-    var trimming by remember { mutableStateOf<Recording?>(null) }
-    val videos = recordings.filter { it.isVideo }
-    if (picking) AlertDialog(
-        onDismissRequest = { picking = false },
-        title = { Text("Pick a video to trim") },
-        text = {
-            if (videos.isEmpty()) Text("No recordings yet.")
-            else LazyColumn {
-                items(videos, key = { it.uri.toString() }) {
-                    Text(
-                        "${it.name.substringBeforeLast('.')}  (${Recordings.duration(it.durationMs)})",
-                        Modifier.fillMaxWidth().clickable { picking = false; trimming = it }.padding(vertical = 12.dp),
-                    )
-                }
-            }
-        },
-        confirmButton = { TextButton({ picking = false }) { Text("Cancel") } },
-    )
-    trimming?.let { TrimScreen(it, { trimming = null }, onChanged) }
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Tools", fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Tile("✂️", "Trim", soon = false, Modifier.weight(1f)) { picking = true }
-            Tile("🗜", "Compress", soon = true, Modifier.weight(1f))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Tile("🎞", "Merge", soon = true, Modifier.weight(1f))
-            Tile("GIF", "Video to GIF", soon = true, Modifier.weight(1f))
-        }
-    }
 }
 
 @Composable

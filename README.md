@@ -7,7 +7,10 @@ Free, offline Android screen recorder. Kotlin + Jetpack Compose, minSdk 26.
 - Screenshots
 - Floating ball (tap for Record / Screenshot / Open app), Quick Settings tile, notification controls
 - Library: play, rename, share, delete, filter videos and screenshots
-- Trim: cut a clip to a range, saved as a new copy (Media3 Transformer)
+- Device audio capture (Android 10+; replaces the mic, one audio source at a time)
+- 3-second on-screen countdown (needs the overlay permission, otherwise toasts)
+- Facecam bubble and Brush drawing overlay
+- Tools: Trim, Compress (480p), Merge, Video to GIF (10 s max). Each makes a new file
 
 Videos save to `Movies/PixelTape`, screenshots to `Pictures/PixelTape`. No account, no network, no ads.
 
@@ -31,5 +34,8 @@ JDK 17+ and the Android SDK are required. On some Windows setups Gradle fails wi
   exempt PixelTape from battery optimization.
 - Release builds are unsigned until you add your own keystore (never commit `*.jks` / `*.keystore`).
 
-## Not done yet
-Device audio capture, facecam, drawing brush, compress, merge, GIF maker.
+## Known limits
+- Device audio is merged into the video after you stop; long recordings take a moment to finish.
+- Merge keeps sound only when every clip has it.
+- GIF export is slow on low-end phones and uses a fixed 252-colour palette.
+- Facecam and Brush are not in the floating-ball menu yet.
