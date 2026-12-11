@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="horizontal"
+    android:paddingTop="4dp"
+    android:paddingBottom="4dp">
+
+    <LinearLayout android:id="@+id/btn_record" style="@style/CtlButton" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1">
+        <ImageView style="@style/CtlIcon" android:layout_width="28dp" android:layout_height="28dp" android:src="@drawable/ic_ctl_record" android:contentDescription="@null" />
+        <TextView style="@style/CtlLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ctl_record" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/btn_shot" style="@style/CtlButton" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1">
+        <ImageView style="@style/CtlIcon" android:layout_width="28dp" android:layout_height="28dp" android:src="@drawable/ic_ctl_shot" android:contentDescription="@null" />
+        <TextView style="@style/CtlLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ctl_shot" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/btn_tools" style="@style/CtlButton" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1">
+        <ImageView style="@style/CtlIcon" android:layout_width="28dp" android:layout_height="28dp" android:src="@drawable/ic_ctl_tools" android:contentDescription="@null" />
+        <TextView style="@style/CtlLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ctl_tools" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/btn_home" style="@style/CtlButton" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1">
+        <ImageView style="@style/CtlIcon" android:layout_width="28dp" android:layout_height="28dp" android:src="@drawable/ic_ctl_home" android:contentDescription="@null" />
+        <TextView style="@style/CtlLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ctl_home" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/btn_exit" style="@style/CtlButton" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1">
+        <ImageView style="@style/CtlIcon" android:layout_width="28dp" android:layout_height="28dp" android:src="@drawable/ic_ctl_exit" android:contentDescription="@null" />
+        <TextView style="@style/CtlLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ctl_exit" />
+    </LinearLayout>
+</LinearLayout>

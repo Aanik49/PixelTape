@@ -52,25 +52,33 @@ class MainActivity : ComponentActivity() {
     // Set by the Quick Settings tile; consumed once by the screen.
     private var autoRecord by mutableStateOf(false)
     private var autoShot by mutableStateOf(false)
+    private var openTools by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        autoRecord = intent.getBooleanExtra(EXTRA_AUTO_RECORD, false)
-        autoShot = intent.getBooleanExtra(EXTRA_AUTO_SHOT, false)
+        readExtras(intent)
         setContent {
-            PixelTapeTheme { AppRoot(autoRecord, autoShot) { autoRecord = false; autoShot = false } }
+            PixelTapeTheme {
+                AppRoot(autoRecord, autoShot, openTools, { openTools = false }) { autoRecord = false; autoShot = false }
+            }
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        autoRecord = intent.getBooleanExtra(EXTRA_AUTO_RECORD, false)
-        autoShot = intent.getBooleanExtra(EXTRA_AUTO_SHOT, false)
+        readExtras(intent)
+    }
+
+    private fun readExtras(i: Intent) {
+        autoRecord = i.getBooleanExtra(EXTRA_AUTO_RECORD, false)
+        autoShot = i.getBooleanExtra(EXTRA_AUTO_SHOT, false)
+        openTools = i.getBooleanExtra(EXTRA_OPEN_TOOLS, false)
     }
 
     companion object {
         const val EXTRA_AUTO_RECORD = "auto_record"
         const val EXTRA_AUTO_SHOT = "auto_shot"
+        const val EXTRA_OPEN_TOOLS = "open_tools"
     }
 }
 
@@ -82,7 +90,7 @@ private enum class Tab(val label: String, val icon: ImageVector) {
 }
 
 @Composable
-private fun AppRoot(autoRecord: Boolean, autoShot: Boolean, onAutoHandled: () -> Unit) {
+private fun AppRoot(autoRecord: Boolean, autoShot: Boolean, openTools: Boolean, onToolsHandled: () -> Unit, onAutoHandled: () -> Unit) {
     val ctx = LocalContext.current
     val phase by RecorderState.phase.collectAsState()
     val error by RecorderState.lastError.collectAsState()
@@ -154,6 +162,8 @@ private fun AppRoot(autoRecord: Boolean, autoShot: Boolean, onAutoHandled: () ->
         }.filter { ContextCompat.checkSelfPermission(ctx, it) != PackageManager.PERMISSION_GRANTED }
         if (needed.isEmpty()) requestCapture() else perms.launch(needed.toTypedArray())
     }
+
+    LaunchedEffect(openTools) { if (openTools) { tab = Tab.Tools.ordinal; onToolsHandled() } }
 
     LaunchedEffect(autoRecord, autoShot) {
         if (autoRecord || autoShot) {

@@ -298,14 +298,30 @@ class BallService : Service() {
 
     private fun notification(): Notification {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL, getString(R.string.ball_notif_title), NotificationManager.IMPORTANCE_MIN)
+            NotificationChannel(CHANNEL, getString(R.string.ball_notif_title), NotificationManager.IMPORTANCE_LOW)
+        )
+        fun app(code: Int, extra: String?) = PendingIntent.getActivity(
+            this, code,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .apply { if (extra != null) putExtra(extra, true) },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val off = PendingIntent.getService(this, 10, quitIntent(this), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        // Control bar in the notification shade: Record, Screenshot, Tools, Home, Exit.
+        val bar = android.widget.RemoteViews(packageName, R.layout.notif_controls).apply {
+            setOnClickPendingIntent(R.id.btn_record, app(11, MainActivity.EXTRA_AUTO_RECORD))
+            setOnClickPendingIntent(R.id.btn_shot, app(12, MainActivity.EXTRA_AUTO_SHOT))
+            setOnClickPendingIntent(R.id.btn_tools, app(13, MainActivity.EXTRA_OPEN_TOOLS))
+            setOnClickPendingIntent(R.id.btn_home, app(14, null))
+            setOnClickPendingIntent(R.id.btn_exit, off)
+        }
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.presence_video_online)
             .setContentTitle(getString(R.string.ball_notif_title))
+            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+            .setCustomContentView(bar)
+            .setCustomBigContentView(bar)
             .setOngoing(true)
-            .addAction(0, getString(R.string.ball_turn_off), off)
             .build()
     }
 
@@ -322,7 +338,7 @@ class BallService : Service() {
 
     companion object {
         private const val ACTION_QUIT = "com.pixeltape.app.BALL_QUIT"
-        private const val CHANNEL = "ball"
+        private const val CHANNEL = "ball_controls" // new id: an existing channel keeps its old (minimum) importance
         private const val NOTIF_ID = 2
         private const val BALL_DP = 44
         private const val DOCKED_ALPHA = 0.55f

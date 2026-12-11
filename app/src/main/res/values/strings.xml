@@ -11,4 +11,9 @@
     <string name="ball_turn_off">Turn off</string>
     <string name="notif_shot">Taking screenshot</string>
     <string name="shot_saved">Screenshot saved</string>
+    <string name="ctl_record">Record</string>
+    <string name="ctl_shot">Capture</string>
+    <string name="ctl_tools">Tools</string>
+    <string name="ctl_home">Home</string>
+    <string name="ctl_exit">Exit</string>
 </resources>
