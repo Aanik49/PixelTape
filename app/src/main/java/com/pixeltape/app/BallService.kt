@@ -42,7 +42,7 @@ import kotlin.math.sin
 /**
  * Draggable record ball drawn over other apps.
  * Idle: faded and half-hidden in a screen edge. Touched or dragged: solid; snaps to the nearest edge on release.
- * Tap: dims the screen and fans out Record / Screenshot / Open app; the ball turns into a close button.
+ * Tap: dims the screen and fans out Record / Screenshot / Facecam / Brush / Open app; the ball turns into a close button.
  * Hidden while recording or capturing so it never appears in the video or screenshot.
  */
 class BallService : Service() {
@@ -225,6 +225,8 @@ class BallService : Service() {
         val actions = listOf<Pair<View, () -> Unit>>(
             circleButton(null, RED) to { openApp(MainActivity.EXTRA_AUTO_RECORD) },
             circleButton("📷", null) to { openApp(MainActivity.EXTRA_AUTO_SHOT) },
+            circleButton("🤳", null) to { facecam() },
+            circleButton("🖌", null) to { BrushService.start(this) },
             circleButton("🏠", null) to { openApp(null) },
         )
         // Fan over a half circle on the side away from the edge: straight up, sideways, straight down.
@@ -276,6 +278,15 @@ class BallService : Service() {
         runCatching { wm.removeView(root) }
         ball?.let { it.visibility = View.VISIBLE; it.alpha = 1f }
         handler.postDelayed(dock, DOCK_DELAY_MS)
+    }
+
+    /** Needs the camera permission, which can only be asked for from the app screen. */
+    private fun facecam() {
+        if (checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            FacecamService.toggle(this)
+        } else {
+            android.widget.Toast.makeText(this, "Tap Facecam once in PixelTape to allow the camera", android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 
     /** Allowed from the background because the app holds the overlay permission. */

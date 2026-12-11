@@ -38,4 +38,3 @@ JDK 17+ and the Android SDK are required. On some Windows setups Gradle fails wi
 - Device audio is merged into the video after you stop; long recordings take a moment to finish.
 - Merge keeps sound only when every clip has it.
 - GIF export is slow on low-end phones and uses a fixed 252-colour palette.
-- Facecam and Brush are not in the floating-ball menu yet.
