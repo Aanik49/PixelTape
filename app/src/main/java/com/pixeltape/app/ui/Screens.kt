@@ -234,7 +234,7 @@ private fun RecordingRow(r: Recording, onPlay: (Recording) -> Unit, onChanged: (
             Text(r.name.substringBeforeLast('.'), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             Text(
                 DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(r.dateAddedSec * 1000)) +
-                    " • ${if (r.isVideo) "${r.shortSide}p" else "Screenshot"} • ${Recordings.size(r.sizeBytes)}",
+                    " • ${if (r.isVideo) "${r.shortSide}p" else if (r.name.endsWith(".gif", ignoreCase = true)) "GIF" else "Screenshot"} • ${Recordings.size(r.sizeBytes)}",
                 color = Pt.Muted, fontSize = 13.sp,
             )
         }
