@@ -344,7 +344,10 @@ class RecorderService : Service() {
         notify(notification(getString(R.string.notif_title), paused = false))
     }
 
+    private var gifBusy = false
+
     private fun stop() {
+        if (gifBusy) return // a late callback must not end the foreground service while the GIF is encoding
         handler.removeCallbacksAndMessages(null)
         hideCountdown()
         var gifSource: Uri? = null
@@ -375,6 +378,7 @@ class RecorderService : Service() {
     /** Gif mode: turns the finished video into a GIF of its first 30 seconds and removes the video. */
     private fun toGif(video: Uri) {
         val app = applicationContext
+        gifBusy = true
         Thread {
             val mmr = android.media.MediaMetadataRetriever()
             val ms = try {
@@ -385,6 +389,7 @@ class RecorderService : Service() {
             if (ok) app.contentResolver.delete(video, null, null)
             handler.post {
                 Toast.makeText(app, if (ok) "GIF saved" else "Could not make GIF", Toast.LENGTH_SHORT).show()
+                gifBusy = false
                 ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }

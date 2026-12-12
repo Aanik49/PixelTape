@@ -31,7 +31,7 @@ data class Settings(
         fun folder(ctx: Context): String = prefs(ctx).getString("folder", "PixelTape")!!.ifBlank { "PixelTape" }
 
         fun setFolder(ctx: Context, name: String) {
-            prefs(ctx).edit().putString("folder", name.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_")).apply()
+            prefs(ctx).edit().putString("folder", name.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_").trim('.', ' ')).apply()
         }
 
         fun load(ctx: Context): Settings = prefs(ctx).let {

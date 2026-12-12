@@ -139,7 +139,7 @@ fun EditPhotoScreen(r: Recording, onClose: () -> Unit, onSaved: () -> Unit) {
 
     /** The result of every control, applied to the full-size bitmap. */
     fun render(src: Bitmap): Bitmap {
-        val m = Matrix().apply { postRotate(turns * 90f); if (flip) postScale(-1f, 1f) }
+        val m = Matrix().apply { if (flip) postScale(-1f, 1f); postRotate(turns * 90f) }
         val turned = Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
         var w = turned.width; var h = turned.height
         if (ratio > 0f) { if (w.toFloat() / h > ratio) w = (h * ratio).toInt() else h = (w / ratio).toInt() }

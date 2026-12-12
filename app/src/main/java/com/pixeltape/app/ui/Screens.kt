@@ -239,6 +239,7 @@ private fun RecordingRow(r: Recording, onPlay: (Recording) -> Unit, onChanged: (
     ) {
         Box(Modifier.width(120.dp).height(68.dp).clip(RoundedCornerShape(10.dp)).background(Pt.Card)) {
             thumb?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            if (r.isAudio) Text("🎵", Modifier.align(Alignment.Center), fontSize = 28.sp)
             if (r.isVideo) Text(
                 Recordings.duration(r.durationMs), fontSize = 12.sp,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp).background(Color(0xAA000000), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
