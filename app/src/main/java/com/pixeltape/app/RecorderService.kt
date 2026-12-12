@@ -43,8 +43,11 @@ class RecorderService : Service() {
     private var pfd: ParcelFileDescriptor? = null
     private var outputUri: Uri? = null
     private var shotReader: ImageReader? = null
+    private var recSurface: android.view.Surface? = null
+    private var recSize = 0 to 0
     private var settings = Settings()
     private var countdownView: android.widget.TextView? = null
+    private var startNowView: android.view.View? = null
     private var deviceAudio: DeviceAudioRecorder? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -53,6 +56,9 @@ class RecorderService : Service() {
         when (intent?.action) {
             ACTION_START -> start(intent)
             ACTION_SCREENSHOT -> screenshot(intent)
+            ACTION_START_NOW -> startNow()
+            ACTION_LIVE_SHOT -> liveShot()
+            ACTION_EXIT -> { stop(); startService(BallService.quitIntent(this)) } // stops recording and turns the ball off
             ACTION_STOP -> stop()
             ACTION_PAUSE -> pause()
             ACTION_RESUME -> resume()
@@ -62,13 +68,14 @@ class RecorderService : Service() {
 
     private fun start(intent: Intent) {
         if (RecorderState.phase.value != Phase.IDLE) return
-        settings = Settings(
+        // Options the intent does not carry (quality, orientation) come from the saved settings.
+        settings = Settings.load(this).copy(
             // Device audio replaces the mic: MediaRecorder carries only one audio track.
             deviceAudio = Build.VERSION.SDK_INT >= 29 && intent.getBooleanExtra(EXTRA_DEVICE_AUDIO, false),
             mic = intent.getBooleanExtra(EXTRA_MIC, false) && !intent.getBooleanExtra(EXTRA_DEVICE_AUDIO, false),
             shortSide = intent.getIntExtra(EXTRA_SHORT_SIDE, 720),
             fps = intent.getIntExtra(EXTRA_FPS, 30),
-            countdown = intent.getBooleanExtra(EXTRA_COUNTDOWN, false),
+            countdown = intent.getIntExtra(EXTRA_COUNTDOWN, 0),
         )
         // Android 14+ requires the foreground service to be running with the mediaProjection type
         // before getMediaProjection() is called.
@@ -93,7 +100,7 @@ class RecorderService : Service() {
         }
 
         RecorderState.setError(null)
-        if (settings.countdown) countdown(COUNTDOWN_SECONDS) else begin()
+        if (settings.countdown > 0) countdown(settings.countdown) else begin()
     }
 
     /** One-shot capture: a projection grabs a single frame, saves it as PNG, then everything is released. */
@@ -137,12 +144,8 @@ class RecorderService : Service() {
             return
         }
         try {
-            val plane = image.planes[0]
-            val rowPadding = plane.rowStride - plane.pixelStride * w
-            val padded = Bitmap.createBitmap(w + rowPadding / plane.pixelStride, h, Bitmap.Config.ARGB_8888)
-            padded.copyPixelsFromBuffer(plane.buffer)
-            savePng(Bitmap.createBitmap(padded, 0, 0, w, h))
-            Toast.makeText(this, R.string.shot_saved, Toast.LENGTH_SHORT).show()
+            saveImage(image, w, h)
+            if (Settings.load(this).shotPopup) Toast.makeText(this, R.string.shot_saved, Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
             RecorderState.setError(e.message ?: "Screenshot failed")
         } finally {
@@ -151,12 +154,66 @@ class RecorderService : Service() {
         finishShot()
     }
 
+    private fun saveImage(image: android.media.Image, w: Int, h: Int) {
+        val plane = image.planes[0]
+        val rowPadding = plane.rowStride - plane.pixelStride * w
+        val padded = Bitmap.createBitmap(w + rowPadding / plane.pixelStride, h, Bitmap.Config.ARGB_8888)
+        padded.copyPixelsFromBuffer(plane.buffer)
+        savePng(Bitmap.createBitmap(padded, 0, 0, w, h))
+    }
+
+    /**
+     * Screenshot while recording, with no consent prompt and no toast or notification (they would land in the video).
+     * The recording's own display is pointed at an ImageReader for a moment, then back at the encoder.
+     * shortcut: the clip skips a few frames meanwhile and the PNG has the recording's resolution (720p by default).
+     */
+    private fun liveShot() {
+        val phase = RecorderState.phase.value
+        if ((phase != Phase.RECORDING && phase != Phase.PAUSED) || shotReader != null) return
+        val d = display ?: return
+        val back = recSurface ?: return
+        val (w, h) = recSize
+        val reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
+        shotReader = reader
+        d.surface = reader.surface
+        // A still screen sends no new frame to the reader, so a 1px, almost transparent overlay is toggled to force one.
+        val wm = getSystemService(WindowManager::class.java)
+        val nudge = if (android.provider.Settings.canDrawOverlays(this)) android.view.View(this) else null
+        nudge?.let {
+            val lp = WindowManager.LayoutParams(
+                1, 1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                PixelFormat.TRANSLUCENT,
+            ).apply { gravity = android.view.Gravity.TOP or android.view.Gravity.START }
+            runCatching { wm.addView(it, lp) }
+        }
+        fun done() {
+            nudge?.let { runCatching { wm.removeView(it) } }
+            runCatching { d.surface = back }
+            reader.close()
+            if (shotReader === reader) shotReader = null
+        }
+        fun grab(attempt: Int) {
+            if (shotReader !== reader) return // recording ended meanwhile
+            nudge?.setBackgroundColor(if (attempt % 2 == 0) 0x01000000 else 0x02000000)
+            val image = reader.acquireLatestImage()
+            if (image == null) {
+                if (attempt < 10) handler.postDelayed({ grab(attempt + 1) }, 150) else done()
+                return
+            }
+            try { saveImage(image, w, h) } catch (e: Exception) { RecorderState.setError(e.message ?: "Screenshot failed") }
+            finally { image.close() }
+            done()
+        }
+        handler.postDelayed({ grab(0) }, 250)
+    }
+
     private fun savePng(bmp: Bitmap) {
         val name = "PixelTape_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, "$name.png")
             put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/PixelTape")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/" + Settings.folder(this@RecorderService))
             put(MediaStore.Images.Media.IS_PENDING, 1)
         }
         val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("Could not create screenshot file")
@@ -182,6 +239,7 @@ class RecorderService : Service() {
         RecorderState.setPhase(Phase.COUNTDOWN)
         notify(notification("Recording starts in $left…", paused = false))
         showCountdown(left)
+        showStartNow()
         handler.postDelayed({ countdown(left - 1) }, 1000)
     }
 
@@ -213,8 +271,36 @@ class RecorderService : Service() {
     }
 
     private fun hideCountdown() {
-        countdownView?.let { runCatching { getSystemService(WindowManager::class.java).removeView(it) } }
+        val wm = getSystemService(WindowManager::class.java)
+        countdownView?.let { runCatching { wm.removeView(it) } }
         countdownView = null
+        startNowView?.let { runCatching { wm.removeView(it) } }
+        startNowView = null
+    }
+
+    /** Skips the rest of the countdown. */
+    private fun startNow() {
+        if (RecorderState.phase.value != Phase.COUNTDOWN) return
+        handler.removeCallbacksAndMessages(null)
+        hideCountdown()
+        begin()
+    }
+
+    /** Small touchable button under the number; the number window itself stays untouchable so the screen can still be set up. */
+    private fun showStartNow() {
+        if (startNowView != null || !android.provider.Settings.canDrawOverlays(this)) return
+        val btn = android.widget.Button(this).apply {
+            text = getString(R.string.start_now)
+            setOnClickListener { startNow() }
+        }
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply { gravity = android.view.Gravity.CENTER; y = (150 * resources.displayMetrics.density).toInt() }
+        getSystemService(WindowManager::class.java).addView(btn, lp)
+        startNowView = btn
     }
 
     private fun begin() {
@@ -223,6 +309,8 @@ class RecorderService : Service() {
             val (w, h, dpi) = captureSize(settings.shortSide)
             val rec = prepareRecorder(w, h, settings.fps, settings.mic)
             recorder = rec
+            recSurface = rec.surface
+            recSize = w to h
             display = mp.createVirtualDisplay(
                 "PixelTape", w, h, dpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
@@ -264,7 +352,9 @@ class RecorderService : Service() {
             recorder == null -> cleanup(deleteOutput = true) // stopped during countdown: nothing recorded
             else -> try {
                 recorder?.stop()
+                val saved = outputUri
                 cleanup(deleteOutput = false)
+                if (settings.gifMode && saved != null) toGif(saved)
             } catch (_: RuntimeException) {
                 // stop() throws if almost nothing was recorded; the file is unusable then.
                 cleanup(deleteOutput = true)
@@ -274,6 +364,21 @@ class RecorderService : Service() {
         RecorderState.setPhase(Phase.IDLE)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    /** Gif mode: turns the finished video into a GIF of its first 30 seconds and removes the video. */
+    private fun toGif(video: Uri) {
+        val app = applicationContext
+        Thread {
+            val mmr = android.media.MediaMetadataRetriever()
+            val ms = try {
+                mmr.setDataSource(app, video)
+                mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLong() ?: 0L
+            } finally { mmr.release() }
+            val ok = com.pixeltape.app.ui.ToolOps.gif(app, video, 0, minOf(ms, 30_000L))
+            if (ok) app.contentResolver.delete(video, null, null)
+            handler.post { Toast.makeText(app, if (ok) "GIF saved" else "Could not make GIF", Toast.LENGTH_SHORT).show() }
+        }.start()
     }
 
     private fun fail(message: String) {
@@ -347,7 +452,7 @@ class RecorderService : Service() {
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, "$name.mp4")
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/PixelTape")
+            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/" + Settings.folder(this@RecorderService))
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }
         val uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
@@ -369,7 +474,7 @@ class RecorderService : Service() {
         }
         rec.setVideoSize(w, h)
         rec.setVideoFrameRate(fps)
-        rec.setVideoEncodingBitRate(bitrate(w, h, fps))
+        rec.setVideoEncodingBitRate(bitrate(w, h, fps, settings.quality))
         rec.prepare()
         return rec
     }
@@ -380,12 +485,24 @@ class RecorderService : Service() {
         val dpi = resources.configuration.densityDpi
         val sw = bounds.width()
         val sh = bounds.height()
-        val scale = shortSide.toFloat() / minOf(sw, sh)
+        // shortSide 0 = adaptive: the native resolution, capped at 1080p.
+        val target = if (shortSide == 0) minOf(minOf(sw, sh), 1080) else shortSide
+        val scale = target.toFloat() / minOf(sw, sh)
         fun even(v: Float) = (v.toInt() / 2) * 2
-        return Triple(even(sw * scale), even(sh * scale), dpi)
+        val w = even(sw * scale)
+        val h = even(sh * scale)
+        // Forced orientation: the display is scaled into a frame of the requested shape.
+        return when (settings.orientation) {
+            1 -> Triple(minOf(w, h), maxOf(w, h), dpi)
+            2 -> Triple(maxOf(w, h), minOf(w, h), dpi)
+            else -> Triple(w, h, dpi)
+        }
     }
 
-    private fun bitrate(w: Int, h: Int, fps: Int): Int = (w * h * fps * 0.07).toInt().coerceIn(2_000_000, 24_000_000)
+    private fun bitrate(w: Int, h: Int, fps: Int, quality: Int): Int {
+        val factor = when (quality) { 1 -> 0.04; 2 -> 0.07; 3 -> 0.12; else -> 0.07 }
+        return (w * h * fps * factor).toInt().coerceIn(1_000_000, 40_000_000)
+    }
 
     private fun notify(n: Notification) = getSystemService(NotificationManager::class.java).notify(NOTIF_ID, n)
 
@@ -409,9 +526,34 @@ class RecorderService : Service() {
             .setContentTitle(title)
             .setContentIntent(open)
             .setOngoing(true)
-        if (RecorderState.phase.value != Phase.COUNTDOWN) {
+        if (RecorderState.phase.value == Phase.COUNTDOWN) {
+            b.addAction(action(R.string.start_now, ACTION_START_NOW, 4)) // also covers the case without overlay permission
+        } else {
             if (paused) b.addAction(action(R.string.notif_resume, ACTION_RESUME, 1))
             else b.addAction(action(R.string.notif_pause, ACTION_PAUSE, 2))
+        }
+        val phase = RecorderState.phase.value
+        if (phase == Phase.RECORDING || phase == Phase.PAUSED) {
+            // Same control bar as the floating-ball notification, with Record turned into Stop.
+            fun svc(a: String, code: Int) = PendingIntent.getService(
+                this, code, actionIntent(this, a), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            fun app(code: Int, extra: String?) = PendingIntent.getActivity(
+                this, code,
+                Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .apply { if (extra != null) putExtra(extra, true) },
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val bar = android.widget.RemoteViews(packageName, R.layout.notif_controls).apply {
+                setImageViewResource(R.id.img_record, R.drawable.ic_ctl_stop)
+                setTextViewText(R.id.txt_record, getString(R.string.ctl_stop))
+                setOnClickPendingIntent(R.id.btn_record, svc(ACTION_STOP, 21))
+                setOnClickPendingIntent(R.id.btn_shot, svc(ACTION_LIVE_SHOT, 22))
+                setOnClickPendingIntent(R.id.btn_tools, app(23, MainActivity.EXTRA_OPEN_TOOLS))
+                setOnClickPendingIntent(R.id.btn_home, app(24, null))
+                setOnClickPendingIntent(R.id.btn_exit, svc(ACTION_EXIT, 25))
+            }
+            b.setStyle(NotificationCompat.DecoratedCustomViewStyle()).setCustomContentView(bar).setCustomBigContentView(bar)
         }
         return b.addAction(action(R.string.notif_stop, ACTION_STOP, 3)).build()
     }
@@ -431,6 +573,9 @@ class RecorderService : Service() {
         const val ACTION_START = "com.pixeltape.app.START"
         const val ACTION_STOP = "com.pixeltape.app.STOP"
         const val ACTION_SCREENSHOT = "com.pixeltape.app.SCREENSHOT"
+        const val ACTION_START_NOW = "com.pixeltape.app.START_NOW"
+        const val ACTION_LIVE_SHOT ="com.pixeltape.app.LIVE_SHOT"
+        const val ACTION_EXIT = "com.pixeltape.app.EXIT"
         const val ACTION_PAUSE ="com.pixeltape.app.PAUSE"
         const val ACTION_RESUME = "com.pixeltape.app.RESUME"
         const val EXTRA_RESULT_CODE = "result_code"
@@ -440,7 +585,6 @@ class RecorderService : Service() {
         const val EXTRA_SHORT_SIDE = "short_side"
         const val EXTRA_FPS = "fps"
         const val EXTRA_COUNTDOWN = "countdown"
-        private const val COUNTDOWN_SECONDS = 3
         private const val CHANNEL = "recording"
         private const val NOTIF_ID = 1
 

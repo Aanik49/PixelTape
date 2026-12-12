@@ -58,9 +58,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         readExtras(intent)
         setContent {
-            PixelTapeTheme {
-                AppRoot(autoRecord, autoShot, openTools, { openTools = false }) { autoRecord = false; autoShot = false }
-            }
+            AppRoot(autoRecord, autoShot, openTools, { openTools = false }) { autoRecord = false; autoShot = false }
         }
     }
 
@@ -123,7 +121,12 @@ private fun AppRoot(autoRecord: Boolean, autoShot: Boolean, openTools: Boolean, 
     }
 
     fun requestCapture() {
-        capture.launch(ctx.getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
+        val mpm = ctx.getSystemService(MediaProjectionManager::class.java)
+        // With the default-display config the system dialog has no "share one app" picker, only entire screen.
+        val intent = if (Build.VERSION.SDK_INT >= 34 && settings.entireScreen)
+            mpm.createScreenCaptureIntent(android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay())
+        else mpm.createScreenCaptureIntent()
+        capture.launch(intent)
     }
 
     // Microphone and notification permissions first; capture consent comes after, so the
@@ -150,9 +153,16 @@ private fun AppRoot(autoRecord: Boolean, autoShot: Boolean, openTools: Boolean, 
         }
     }
     fun onBrush() { if (overlayGranted()) BrushService.start(ctx) }
+    var showSetup by remember { mutableStateOf(false) }
     var toolRequest by remember { mutableStateOf<Tool?>(null) }
 
-    fun onShotClick() { shotMode = true; requestCapture() }
+    fun onShotClick() {
+        if (phase == Phase.RECORDING || phase == Phase.PAUSED) { // already capturing: grab a frame, no new consent prompt
+            ctx.startService(RecorderService.actionIntent(ctx, RecorderService.ACTION_LIVE_SHOT))
+            return
+        }
+        shotMode = true; requestCapture()
+    }
 
     fun onRecordClick() {
         shotMode = false
@@ -169,7 +179,10 @@ private fun AppRoot(autoRecord: Boolean, autoShot: Boolean, openTools: Boolean, 
         if (autoRecord || autoShot) {
             onAutoHandled()
             fromOutside = true
-            if (phase == Phase.IDLE) { if (autoShot) onShotClick() else onRecordClick() }
+            if (autoShot) {
+                onShotClick()
+                if (phase == Phase.RECORDING || phase == Phase.PAUSED) { fromOutside = false; (ctx as? Activity)?.moveTaskToBack(true) }
+            } else if (phase == Phase.IDLE) onRecordClick()
         }
     }
 
@@ -206,6 +219,7 @@ private fun AppRoot(autoRecord: Boolean, autoShot: Boolean, openTools: Boolean, 
 
     fun send(action: String) { ctx.startService(RecorderService.actionIntent(ctx, action)) }
 
+    PixelTapeTheme(settings.theme) {
     Scaffold(
         containerColor = Pt.Bg,
         bottomBar = {
@@ -221,7 +235,7 @@ private fun AppRoot(autoRecord: Boolean, autoShot: Boolean, openTools: Boolean, 
             when (Tab.entries[tab]) {
                 Tab.Home -> HomeScreen(
                     phase, settings, error, recordings,
-                    onRecord = ::onRecordClick,
+                    onRecord = { if (settings.setupDialog) showSetup = true else onRecordClick() },
                     onPause = { send(RecorderService.ACTION_PAUSE) },
                     onResume = { send(RecorderService.ACTION_RESUME) },
                     onStop = { send(RecorderService.ACTION_STOP) },
@@ -241,5 +255,7 @@ private fun AppRoot(autoRecord: Boolean, autoShot: Boolean, openTools: Boolean, 
             }
         }
     }
+    if (showSetup) com.pixeltape.app.ui.SetupDialog(settings, ::update, { showSetup = false; onRecordClick() }) { showSetup = false }
     playing?.let { PlayerScreen(it) { playing = null } }
+    }
 }

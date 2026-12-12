@@ -11,7 +11,10 @@ import android.os.Build
 import android.provider.MediaStore
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.Brightness
+import androidx.media3.effect.Contrast
 import androidx.media3.effect.Presentation
+import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
@@ -36,11 +39,13 @@ object ToolOps {
     /** Copies a finished file into Movies/PixelTape (or Pictures/PixelTape for a GIF) and deletes the source. */
     fun save(ctx: Context, displayName: String, mime: String, file: File): Boolean {
         val video = mime.startsWith("video/")
-        val collection = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val audio = mime.startsWith("audio/")
+        val collection = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        else if (audio) MediaStore.Audio.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
             put(MediaStore.MediaColumns.MIME_TYPE, mime)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, if (video) "Movies/PixelTape" else "Pictures/PixelTape")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, (if (video) "Movies/" else if (audio) "Music/" else "Pictures/") + com.pixeltape.app.Settings.folder(ctx))
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         val uri = ctx.contentResolver.insert(collection, values) ?: return false
@@ -98,6 +103,24 @@ object ToolOps {
             t.start(item, path)
         }, done = done)
 
+    /** Rotation, flip, speed, mute and colour in one pass. Speed changes video and audio together. */
+    fun editVideo(
+        ctx: Context, r: Recording, rotation: Float, flip: Boolean, speed: Float, mute: Boolean,
+        brightness: Float, contrast: Float, done: (Boolean) -> Unit,
+    ): Transformer = export(ctx, newName("edit"), start = { t, path ->
+        val effects = buildList<androidx.media3.common.Effect> {
+            if (rotation != 0f || flip) add(ScaleAndRotateTransformation.Builder().setRotationDegrees(rotation).setScale(if (flip) -1f else 1f, 1f).build())
+            if (brightness != 0f) add(Brightness(brightness))
+            if (contrast != 0f) add(Contrast(contrast))
+        }
+        val item = EditedMediaItem.Builder(MediaItem.fromUri(r.uri)).setRemoveAudio(mute).setEffects(Effects(emptyList(), effects))
+        if (speed != 1f) item.setSpeed(object : androidx.media3.common.audio.SpeedProvider {
+            override fun getSpeed(timeUs: Long) = speed
+            override fun getNextSpeedChangeTimeUs(timeUs: Long) = androidx.media3.common.C.TIME_UNSET
+        })
+        t.start(item.build(), path)
+    }, done = done)
+
     /** Joins clips in the given order into one video. */
     fun merge(ctx: Context, clips: List<Recording>, done: (Boolean) -> Unit): Transformer =
         export(ctx, newName("merged"), start = { t, path ->
@@ -108,6 +131,38 @@ object ToolOps {
             val sequence = if (allAudio) EditedMediaItemSequence.withAudioAndVideoFrom(items) else EditedMediaItemSequence.withVideoFrom(items)
             t.start(Composition.Builder(sequence).build(), path)
         }, done = done)
+
+    /** Copies the first audio track of [r] into an .m4a file. Run off the main thread. */
+    fun toAudio(ctx: Context, r: Recording): Boolean {
+        val out = File(ctx.cacheDir, "audio_export.m4a").also { it.delete() }
+        val ex = android.media.MediaExtractor()
+        return try {
+            ctx.contentResolver.openFileDescriptor(r.uri, "r")!!.use { ex.setDataSource(it.fileDescriptor) }
+            val track = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)!!.startsWith("audio/") }
+                ?: return false
+            ex.selectTrack(track)
+            val muxer = android.media.MediaMuxer(out.path, android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val idx = muxer.addTrack(ex.getTrackFormat(track))
+            muxer.start()
+            val buf = java.nio.ByteBuffer.allocate(1 shl 20)
+            val info = android.media.MediaCodec.BufferInfo()
+            while (true) {
+                val n = ex.readSampleData(buf, 0)
+                if (n < 0) break
+                info.set(0, n, ex.sampleTime, ex.sampleFlags)
+                muxer.writeSampleData(idx, buf, info)
+                ex.advance()
+            }
+            muxer.stop(); muxer.release()
+            save(ctx, newName("audio") + ".m4a", "audio/mp4", out)
+        } catch (e: Exception) {
+            android.util.Log.e("PixelTape", "audio export failed", e)
+            out.delete()
+            false
+        } finally {
+            ex.release()
+        }
+    }
 
     private fun hasAudio(ctx: Context, uri: Uri): Boolean {
         val mmr = MediaMetadataRetriever()

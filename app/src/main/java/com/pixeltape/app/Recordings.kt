@@ -17,13 +17,14 @@ data class Recording(
     val sizeBytes: Long,
     val shortSide: Int,
     val isVideo: Boolean = true,
+    val isAudio: Boolean = false,
 ) {
-    val mime get() = if (isVideo) "video/mp4" else if (name.endsWith(".gif", ignoreCase = true)) "image/gif" else "image/png"
+    val mime get() = if (isAudio) "audio/mp4" else if (isVideo) "video/mp4" else if (name.endsWith(".gif", ignoreCase = true)) "image/gif" else "image/png"
 }
 
 object Recordings {
     /** Files this app created are readable without a media permission (scoped storage). */
-    fun load(ctx: Context): List<Recording> = (loadVideos(ctx) + loadScreenshots(ctx)).sortedByDescending { it.dateAddedSec }
+    fun load(ctx: Context): List<Recording> = (loadVideos(ctx) + loadScreenshots(ctx) + loadAudio(ctx)).sortedByDescending { it.dateAddedSec }
 
     private fun loadScreenshots(ctx: Context): List<Recording> {
         val out = mutableListOf<Recording>()
@@ -34,13 +35,35 @@ object Recordings {
         ctx.contentResolver.query(
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI, projection,
             "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ? AND ${MediaStore.Images.Media.IS_PENDING} = 0",
-            arrayOf("Pictures/PixelTape%"), null,
+            arrayOf("Pictures/${Settings.folder(ctx)}%"), null,
         )?.use { c ->
             while (c.moveToNext()) {
                 out += Recording(
                     uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, c.getLong(0)),
                     name = c.getString(1), dateAddedSec = c.getLong(2), durationMs = 0,
                     sizeBytes = c.getLong(3), shortSide = minOf(c.getInt(4), c.getInt(5)), isVideo = false,
+                )
+            }
+        }
+        return out
+    }
+
+    private fun loadAudio(ctx: Context): List<Recording> {
+        val out = mutableListOf<Recording>()
+        val projection = arrayOf(
+            MediaStore.Audio.Media._ID, MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.DATE_ADDED,
+            MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.SIZE,
+        )
+        ctx.contentResolver.query(
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, projection,
+            "${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ? AND ${MediaStore.Audio.Media.IS_PENDING} = 0",
+            arrayOf("Music/${Settings.folder(ctx)}%"), null,
+        )?.use { c ->
+            while (c.moveToNext()) {
+                out += Recording(
+                    uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, c.getLong(0)),
+                    name = c.getString(1), dateAddedSec = c.getLong(2), durationMs = c.getLong(3),
+                    sizeBytes = c.getLong(4), shortSide = 0, isVideo = false, isAudio = true,
                 )
             }
         }
@@ -57,7 +80,7 @@ object Recordings {
         ctx.contentResolver.query(
             MediaStore.Video.Media.EXTERNAL_CONTENT_URI, projection,
             "${MediaStore.Video.Media.RELATIVE_PATH} LIKE ? AND ${MediaStore.Video.Media.IS_PENDING} = 0",
-            arrayOf("Movies/PixelTape%"), "${MediaStore.Video.Media.DATE_ADDED} DESC",
+            arrayOf("Movies/${Settings.folder(ctx)}%"), "${MediaStore.Video.Media.DATE_ADDED} DESC",
         )?.use { c ->
             while (c.moveToNext()) {
                 out += Recording(

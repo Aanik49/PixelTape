@@ -108,12 +108,16 @@ class BallService : Service() {
             view.post { view.systemGestureExclusionRects = listOf(Rect(0, 0, view.width, view.height)) }
         }
 
+        startShake()
         val s = CoroutineScope(Dispatchers.Main)
         scope = s
         s.launch {
             RecorderState.phase.collect { phase ->
                 if (phase != Phase.IDLE) closeMenu()
-                view.visibility = if (phase == Phase.IDLE) View.VISIBLE else View.GONE
+                // Delayed: the recorder removes its foreground notification just after it reports IDLE.
+                else handler.postDelayed({ getSystemService(NotificationManager::class.java).notify(NOTIF_ID, notification()) }, 600)
+                // Screenshots always hide the ball; recordings only when the user asks for it.
+                view.visibility = if (phase == Phase.IDLE || (phase != Phase.SHOT && !Settings.load(this@BallService).hideBall)) View.VISIBLE else View.GONE
             }
         }
     }
@@ -222,13 +226,14 @@ class BallService : Service() {
                 leftMargin = (x - button / 2).toInt(); topMargin = (y - button / 2).toInt()
             })
         }
-        val actions = listOf<Pair<View, () -> Unit>>(
-            circleButton(null, RED) to { openApp(MainActivity.EXTRA_AUTO_RECORD) },
-            circleButton("📷", null) to { openApp(MainActivity.EXTRA_AUTO_SHOT) },
-            circleButton("🤳", null) to { facecam() },
-            circleButton("🖌", null) to { BrushService.start(this) },
-            circleButton("🏠", null) to { openApp(null) },
-        )
+        val s = Settings.load(this)
+        val actions = buildList<Pair<View, () -> Unit>> {
+            add(circleButton(null, RED) to { openApp(MainActivity.EXTRA_AUTO_RECORD) })
+            if (s.menuShot) add(circleButton("📷", null) to { openApp(MainActivity.EXTRA_AUTO_SHOT) })
+            if (s.menuFacecam) add(circleButton("🤳", null) to { facecam() })
+            if (s.menuBrush) add(circleButton("🖌", null) to { BrushService.start(this@BallService) })
+            add(circleButton("🏠", null) to { openApp(null) })
+        }
         // Fan over a half circle on the side away from the edge: straight up, sideways, straight down.
         val fan = mutableListOf<Triple<View, Float, Float>>()
         actions.forEachIndexed { i, (btn, act) ->
@@ -247,14 +252,14 @@ class BallService : Service() {
         place(close, cx.toFloat(), cy.toFloat())
 
         // Buttons grow out of the ball. Driven by a plain ValueAnimator so they always end fully visible.
+        fun setFan(f: Float) = fan.forEach { (b, dx, dy) -> b.alpha = f; b.translationX = -dx * (1 - f); b.translationY = -dy * (1 - f) }
         ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 160
-            addUpdateListener { a ->
-                val f = a.animatedValue as Float
-                fan.forEach { (b, dx, dy) -> b.alpha = f; b.translationX = -dx * (1 - f); b.translationY = -dy * (1 - f) }
-            }
+            addUpdateListener { setFan(it.animatedValue as Float) }
             start()
         }
+        // The animator sometimes stalls on its first frame (buttons stuck invisible, seen on device), so force the end state.
+        handler.postDelayed({ if (scrim === root) setFan(1f) }, 300)
     }
 
     private fun circleButton(glyph: String?, dotColor: Int?): View {
@@ -325,7 +330,37 @@ class BallService : Service() {
             .build()
     }
 
+    private var shakeListener: android.hardware.SensorEventListener? = null
+    private var lastShake = 0L
+
+    /** Two hard jolts within a second count as a shake; the next shake is ignored for 2 s. */
+    private fun startShake() {
+        val sm = getSystemService(android.hardware.SensorManager::class.java)
+        val sensor = sm.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER) ?: return
+        var firstJolt = 0L
+        val l = object : android.hardware.SensorEventListener {
+            override fun onSensorChanged(e: android.hardware.SensorEvent) {
+                val g = kotlin.math.sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]) / android.hardware.SensorManager.GRAVITY_EARTH
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (g < 2.6f || now - lastShake < 2000) return
+                if (now - firstJolt > 1000) { firstJolt = now; return }
+                if (now - firstJolt < 150) return
+                lastShake = now; firstJolt = 0
+                if (!Settings.load(this@BallService).shake) return
+                when (RecorderState.phase.value) {
+                    Phase.IDLE -> openApp(MainActivity.EXTRA_AUTO_RECORD)
+                    Phase.RECORDING, Phase.PAUSED -> startService(RecorderService.actionIntent(this@BallService, RecorderService.ACTION_STOP))
+                    else -> {}
+                }
+            }
+            override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
+        }
+        sm.registerListener(l, sensor, android.hardware.SensorManager.SENSOR_DELAY_UI)
+        shakeListener = l
+    }
+
     override fun onDestroy() {
+        shakeListener?.let { getSystemService(android.hardware.SensorManager::class.java).unregisterListener(it) }
         scope?.cancel()
         slide?.cancel()
         handler.removeCallbacksAndMessages(null)
@@ -339,7 +374,9 @@ class BallService : Service() {
     companion object {
         private const val ACTION_QUIT = "com.pixeltape.app.BALL_QUIT"
         private const val CHANNEL = "ball_controls" // new id: an existing channel keeps its old (minimum) importance
-        private const val NOTIF_ID = 2
+        // Same id as RecorderService: one shared notification (Samsung folds two from one app into a collapsed group).
+        // While recording it shows the recorder's bar; the ball re-posts its own once recording ends.
+        private const val NOTIF_ID = 1
         private const val BALL_DP = 44
         private const val DOCKED_ALPHA = 0.55f
         private const val DOCK_DELAY_MS = 3000L

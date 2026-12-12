@@ -35,7 +35,7 @@ import androidx.media3.transformer.Transformer
 import com.pixeltape.app.Recording
 import com.pixeltape.app.Recordings
 
-enum class Tool(val label: String) { Trim("trim"), Compress("compress"), Merge("merge"), Gif("make a GIF from") }
+enum class Tool(val label: String) { Trim("trim"), Compress("compress"), Merge("merge"), Gif("make a GIF from"), Audio("extract audio from"), Edit("edit"), Photo("edit") }
 
 @Composable
 fun ToolsScreen(recordings: List<Recording>, request: Tool?, onRequestHandled: () -> Unit, onBrush: () -> Unit, onChanged: () -> Unit) {
@@ -46,6 +46,9 @@ fun ToolsScreen(recordings: List<Recording>, request: Tool?, onRequestHandled: (
     var working by remember { mutableStateOf<String?>(null) }
     var job by remember { mutableStateOf<Transformer?>(null) }
     val videos = recordings.filter { it.isVideo }
+    val photos = recordings.filter { !it.isVideo && !it.isAudio && !it.name.endsWith(".gif", ignoreCase = true) }
+    var editing by remember { mutableStateOf<Recording?>(null) }
+    var editingPhoto by remember { mutableStateOf<Recording?>(null) }
 
     // A Home tile can open a tool directly.
     LaunchedEffect(request) { if (request != null) { picking = request; onRequestHandled() } }
@@ -58,16 +61,27 @@ fun ToolsScreen(recordings: List<Recording>, request: Tool?, onRequestHandled: (
     }
 
     picking?.let { tool ->
-        VideoPicker(tool, videos, { picking = null }) { chosen ->
+        VideoPicker(tool, if (tool == Tool.Photo) photos else videos, { picking = null }) { chosen ->
             picking = null
             when (tool) {
                 Tool.Trim -> trimming = chosen.first()
                 Tool.Gif -> gifFor = chosen.first()
                 Tool.Compress -> { working = "Compressing…"; job = ToolOps.compress(ctx, chosen.first()) { finished(it, "Compressed copy") } }
+                Tool.Edit -> editing = chosen.first()
+                Tool.Photo -> editingPhoto = chosen.first()
+                Tool.Audio -> {
+                    working = "Extracting audio…"
+                    Thread {
+                        val ok = ToolOps.toAudio(ctx, chosen.first())
+                        android.os.Handler(ctx.mainLooper).post { finished(ok, "Audio file") }
+                    }.start()
+                }
                 Tool.Merge -> { working = "Merging…"; job = ToolOps.merge(ctx, chosen) { finished(it, "Merged video") } }
             }
         }
     }
+    editing?.let { EditVideoScreen(it, { editing = null }, onChanged) }
+    editingPhoto?.let { EditPhotoScreen(it, { editingPhoto = null }, onChanged) }
     trimming?.let { TrimScreen(it, { trimming = null }, onChanged) }
     gifFor?.let { TrimScreen(it, { gifFor = null }, onChanged, gif = true) }
     working?.let {
@@ -90,8 +104,12 @@ fun ToolsScreen(recordings: List<Recording>, request: Tool?, onRequestHandled: (
             Tile("GIF", "Video to GIF", soon = false, Modifier.weight(1f)) { picking = Tool.Gif }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Tile("🎬", "Edit Video", soon = false, Modifier.weight(1f)) { picking = Tool.Edit }
+            Tile("🖼", "Edit Photo", soon = false, Modifier.weight(1f)) { picking = Tool.Photo }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Tile("🖌", "Brush", soon = false, Modifier.weight(1f), onBrush)
-            Spacer(Modifier.weight(1f))
+            Tile("🎵", "Video to Audio", soon = false, Modifier.weight(1f)) { picking = Tool.Audio }
         }
     }
 }
@@ -103,14 +121,14 @@ private fun VideoPicker(tool: Tool, videos: List<Recording>, onDismiss: () -> Un
     val chosen = remember { mutableStateListOf<Recording>() }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (multi) "Pick videos to merge" else "Pick a video to ${tool.label}") },
+        title = { Text(if (multi) "Pick videos to merge" else if (tool == Tool.Photo) "Pick a photo to ${tool.label}" else "Pick a video to ${tool.label}") },
         text = {
             if (videos.isEmpty()) Text("No recordings yet.")
             else LazyColumn {
                 items(videos, key = { it.uri.toString() }) { v ->
                     val n = chosen.indexOf(v) + 1
                     Text(
-                        (if (n > 0) "$n.  " else "") + "${v.name.substringBeforeLast('.')}  (${Recordings.duration(v.durationMs)})",
+                        (if (n > 0) "$n.  " else "") + v.name.substringBeforeLast('.') + if (v.isVideo) "  (${Recordings.duration(v.durationMs)})" else "",
                         Modifier.fillMaxWidth().clickable {
                             if (!multi) onPick(listOf(v)) else if (n > 0) chosen.remove(v) else chosen.add(v)
                         }.padding(vertical = 12.dp),

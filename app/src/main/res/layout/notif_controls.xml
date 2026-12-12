@@ -7,8 +7,8 @@
     android:paddingBottom="4dp">
 
     <LinearLayout android:id="@+id/btn_record" style="@style/CtlButton" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1">
-        <ImageView style="@style/CtlIcon" android:layout_width="24dp" android:layout_height="24dp" android:src="@drawable/ic_ctl_record" android:contentDescription="@null" />
-        <TextView style="@style/CtlLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ctl_record" />
+        <ImageView android:id="@+id/img_record" style="@style/CtlIcon" android:layout_width="24dp" android:layout_height="24dp" android:src="@drawable/ic_ctl_record" android:contentDescription="@null" />
+        <TextView android:id="@+id/txt_record" style="@style/CtlLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/ctl_record" />
     </LinearLayout>
     <LinearLayout android:id="@+id/btn_shot" style="@style/CtlButton" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1">
         <ImageView style="@style/CtlIcon" android:layout_width="24dp" android:layout_height="24dp" android:src="@drawable/ic_ctl_shot" android:contentDescription="@null" />

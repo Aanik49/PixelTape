@@ -15,8 +15,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -47,10 +50,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pixeltape.app.RecorderState.Phase
+import com.pixeltape.app.R
 import com.pixeltape.app.Recording
 import com.pixeltape.app.Recordings
 import com.pixeltape.app.Settings
@@ -81,9 +86,17 @@ fun HomeScreen(
 ) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Column(Modifier.padding(top = 20.dp)) {
-                Text("Pixel Tape", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                Text("Capture every moment.", color = Pt.Muted)
+            Row(Modifier.padding(top = 20.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                // Adaptive launcher layers drawn by hand: Compose cannot load the mipmap directly.
+                // The oversized layers are cropped so the logo fills the rounded square.
+                Box(Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)), Alignment.Center) {
+                    Image(painterResource(R.drawable.ic_launcher_background), null, Modifier.requiredSize(78.dp))
+                    Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.requiredSize(78.dp))
+                }
+                Column(Modifier.padding(start = 14.dp)) {
+                    Text("Pixel Tape", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                    Text("Capture every moment.", color = Pt.Muted)
+                }
             }
         }
         item { RecordCard(phase, onRecord, onPause, onResume, onStop) }
@@ -112,8 +125,8 @@ fun HomeScreen(
         }
         item {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Recent recordings", fontWeight = FontWeight.SemiBold, fontSize = 18.sp, modifier = Modifier.weight(1f))
-                Text("See all ›", color = Pt.Blue, modifier = Modifier.clickable(onClick = onSeeAll))
+                Text("Recent recordings", fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.weight(1f))
+                Text("See all ›", color = Pt.Blue, fontWeight = FontWeight.Medium, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onSeeAll).padding(8.dp))
             }
         }
         if (recents.isEmpty()) item { Text("No recordings yet.", color = Pt.Muted) }
@@ -125,17 +138,17 @@ fun HomeScreen(
 @Composable
 private fun RecordCard(phase: Phase, onRecord: () -> Unit, onPause: () -> Unit, onResume: () -> Unit, onStop: () -> Unit) {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Pt.CardBrush).padding(vertical = 24.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Pt.CardBrush).padding(vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (phase == Phase.IDLE) {
             RecordDot(onRecord)
-            Text("Start Recording", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            Text("Start Recording", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
         } else {
             Text(
                 when (phase) { Phase.COUNTDOWN -> "Starting…"; Phase.PAUSED -> "Paused"; Phase.SHOT -> "Capturing…"; else -> "Recording" },
-                fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
+                fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (phase == Phase.PAUSED) PillButton("Resume", onResume)
@@ -148,8 +161,8 @@ private fun RecordCard(phase: Phase, onRecord: () -> Unit, onPause: () -> Unit, 
 
 @Composable
 private fun RecordDot(onClick: () -> Unit) {
-    Box(Modifier.size(84.dp).clip(CircleShape).background(Color.White).clickable(onClick = onClick), Alignment.Center) {
-        Box(Modifier.size(72.dp).clip(CircleShape).background(Pt.Red))
+    Box(Modifier.size(60.dp).clip(CircleShape).background(Color.White).clickable(onClick = onClick), Alignment.Center) {
+        Box(Modifier.size(50.dp).clip(CircleShape).background(Pt.Red))
     }
 }
 
@@ -157,14 +170,14 @@ private fun RecordDot(onClick: () -> Unit) {
 private fun PillButton(label: String, onClick: () -> Unit, color: Color = Color(0x33FFFFFF)) {
     Box(
         Modifier.clip(RoundedCornerShape(50)).background(color).clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 12.dp),
-    ) { Text(label, fontWeight = FontWeight.SemiBold) }
+    ) { Text(label, fontWeight = FontWeight.SemiBold, color = Color.White) }
 }
 
 @Composable
 private fun Pill(text: String, modifier: Modifier, enabled: Boolean, onClick: () -> Unit) {
     Box(
         modifier.clip(RoundedCornerShape(50)).background(Pt.Card).clickable(enabled, onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
-    ) { Text(text, color = if (enabled) Color.White else Pt.Muted, fontSize = 14.sp) }
+    ) { Text(text, color = if (enabled) Pt.Text else Pt.Muted, fontSize = 14.sp) }
 }
 
 @Composable
@@ -182,28 +195,29 @@ private fun MicPill(on: Boolean, modifier: Modifier, onMic: (Boolean) -> Unit) {
 @Composable
 fun Tile(glyph: String, label: String, soon: Boolean, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
     Column(
-        modifier.clip(RoundedCornerShape(16.dp)).background(Pt.Card)
+        modifier.clip(RoundedCornerShape(18.dp)).background(Pt.Card)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(vertical = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(glyph, fontSize = 26.sp, color = if (soon) Pt.Muted else Color.White)
-        Text(label, color = if (soon) Pt.Muted else Color.White)
+        Text(glyph, fontSize = 26.sp, color = if (soon) Pt.Muted else Pt.Text)
+        Text(label, color = if (soon) Pt.Muted else Pt.Text)
         if (soon) Text("Soon", color = Pt.Muted, fontSize = 11.sp)
     }
 }
 
 @Composable
 fun RecordingsScreen(recordings: List<Recording>, onPlay: (Recording) -> Unit, onChanged: () -> Unit) {
-    var filter by remember { mutableStateOf<Boolean?>(null) } // null = all, true = videos, false = screenshots
-    val shown = recordings.filter { filter == null || it.isVideo == filter }
+    var filter by remember { mutableStateOf<Int?>(null) } // null = all, 0 videos, 1 screenshots, 2 audio
+    val shown = recordings.filter { filter == null || filter == (if (it.isAudio) 2 else if (it.isVideo) 0 else 1) }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Text("Recordings", fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 20.dp)) }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(filter == null, { filter = null }, { Text("All") })
-                FilterChip(filter == true, { filter = true }, { Text("Videos") })
-                FilterChip(filter == false, { filter = false }, { Text("Screenshots") })
+                FilterChip(filter == 0, { filter = 0 }, { Text("Videos") })
+                FilterChip(filter == 1, { filter = 1 }, { Text("Photos") })
+                FilterChip(filter == 2, { filter = 2 }, { Text("Audio") })
             }
         }
         if (shown.isEmpty()) item { Text("Nothing here yet.", color = Pt.Muted) }
@@ -234,7 +248,7 @@ private fun RecordingRow(r: Recording, onPlay: (Recording) -> Unit, onChanged: (
             Text(r.name.substringBeforeLast('.'), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             Text(
                 DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(r.dateAddedSec * 1000)) +
-                    " • ${if (r.isVideo) "${r.shortSide}p" else if (r.name.endsWith(".gif", ignoreCase = true)) "GIF" else "Screenshot"} • ${Recordings.size(r.sizeBytes)}",
+                    " • ${if (r.isVideo) "${r.shortSide}p" else if (r.isAudio) "Audio" else if (r.name.endsWith(".gif", ignoreCase = true)) "GIF" else "Screenshot"} • ${Recordings.size(r.sizeBytes)}",
                 color = Pt.Muted, fontSize = 13.sp,
             )
         }
@@ -289,24 +303,132 @@ private fun share(ctx: Context, r: Recording) {
 
 @Composable
 fun SettingsScreen(settings: Settings, onChange: (Settings) -> Unit, onBall: (Boolean) -> Unit) {
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("Settings", fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        Text("Resolution", color = Pt.Muted)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(720, 1080).forEach { FilterChip(settings.shortSide == it, { onChange(settings.copy(shortSide = it)) }, { Text("${it}p") }) }
+        SettingsSection("Appearance") {
+            ChipRow("Theme", listOf(ThemeMode.SYSTEM to "System", ThemeMode.LIGHT to "Light", ThemeMode.DARK to "Dark"), settings.theme) { onChange(settings.copy(theme = it)) }
         }
-        Text("Frame rate", color = Pt.Muted)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(30, 60).forEach { FilterChip(settings.fps == it, { onChange(settings.copy(fps = it)) }, { Text("$it fps") }) }
+        SettingsSection("Recording") {
+            ChipRow("Resolution", RESOLUTIONS, settings.shortSide) { onChange(settings.copy(shortSide = it)) }
+            ChipRow("Quality", listOf(0 to "Adaptive", 1 to "Low", 2 to "Medium", 3 to "High"), settings.quality) { onChange(settings.copy(quality = it)) }
+            ChipRow("Frame rate", listOf(24 to "24 fps", 30 to "30 fps", 60 to "60 fps"), settings.fps) { onChange(settings.copy(fps = it)) }
+            ChipRow("Orientation", listOf(0 to "Adaptive", 1 to "Portrait", 2 to "Landscape"), settings.orientation) { onChange(settings.copy(orientation = it)) }
+            ChipRow("Countdown", listOf(0 to "Off", 3 to "3s", 5 to "5s", 10 to "10s"), settings.countdown) { onChange(settings.copy(countdown = it)) }
+            SwitchRow("GIF recorder", "Save each recording as a GIF (first 30 s)", settings.gifMode) { onChange(settings.copy(gifMode = it)) }
+            if (android.os.Build.VERSION.SDK_INT >= 34) {
+                SwitchRow("Always record entire screen", "Skips the \"share one app\" choice", settings.entireScreen) { onChange(settings.copy(entireScreen = it)) }
+            }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("3-second countdown", Modifier.weight(1f))
-            Switch(settings.countdown, { onChange(settings.copy(countdown = it)) })
+        SettingsSection("Control") {
+            SwitchRow("Recording setup dialog", "Ask for audio and resolution before recording", settings.setupDialog) { onChange(settings.copy(setupDialog = it)) }
+            SwitchRow("Hide floating ball while recording", "Keeps the ball out of your video", settings.hideBall) { onChange(settings.copy(hideBall = it)) }
+            SwitchRow("Shake to start or stop", "Works while the floating ball is on", settings.shake) { onChange(settings.copy(shake = it)) }
+            SwitchRow("Pop-up after screenshots", "Show a message when a screenshot is saved", settings.shotPopup) { onChange(settings.copy(shotPopup = it)) }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Floating ball", Modifier.weight(1f))
-            Switch(settings.ball, onBall)
+        SettingsSection("Floating tools") {
+            SwitchRow("Floating ball", "Quick controls over other apps", settings.ball, onBall)
+            SwitchRow("Screenshot button", "In the ball menu", settings.menuShot) { onChange(settings.copy(menuShot = it)) }
+            SwitchRow("Facecam button", "In the ball menu", settings.menuFacecam) { onChange(settings.copy(menuFacecam = it)) }
+            SwitchRow("Brush button", "In the ball menu", settings.menuBrush) { onChange(settings.copy(menuBrush = it)) }
         }
-        Text("Videos: Movies/PixelTape. Screenshots: Pictures/PixelTape.", color = Pt.Muted, fontSize = 13.sp)
+        StorageSection()
+        AboutSection()
+    }
+}
+
+@Composable
+private fun SettingsSection(title: String, content: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title.uppercase(), color = Pt.Blue, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp, modifier = Modifier.padding(start = 4.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Pt.Card).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) { content() }
+    }
+}
+
+@Composable
+private fun ChipRow(label: String, options: List<Pair<Int, String>>, selected: Int, onSelect: (Int) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, fontWeight = FontWeight.Medium)
+        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { (v, l) -> FilterChip(selected == v, { onSelect(v) }, { Text(l, softWrap = false) }) }
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = Pt.Muted, fontSize = 13.sp)
+        }
+        Switch(checked, onChange)
+    }
+}
+
+val RESOLUTIONS = listOf(480 to "480p", 720 to "720p", 1080 to "1080p", 0 to "Auto")
+
+/** Asked before a recording started from Home. Mute switches both audio sources off. */
+@Composable
+fun SetupDialog(settings: Settings, onChange: (Settings) -> Unit, onStart: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Recording setup") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                SwitchRow("Device audio", "Record sound from the device", settings.deviceAudio && android.os.Build.VERSION.SDK_INT >= 29) {
+                    onChange(settings.copy(deviceAudio = it, mic = settings.mic && !it))
+                }
+                SwitchRow("Microphone", "Record voice and external sound", settings.mic) { onChange(settings.copy(mic = it, deviceAudio = settings.deviceAudio && !it)) }
+                SwitchRow("Mute", "No audio at all", !settings.mic && !settings.deviceAudio) { if (it) onChange(settings.copy(mic = false, deviceAudio = false)) }
+                ChipRow("Resolution", RESOLUTIONS, settings.shortSide) { onChange(settings.copy(shortSide = it)) }
+            }
+        },
+        confirmButton = { TextButton(onStart) { Text("Start") } },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun StorageSection() {
+    val ctx = LocalContext.current
+    var folder by remember { mutableStateOf(Settings.folder(ctx)) }
+    var editing by remember { mutableStateOf(false) }
+    val free = remember { android.os.Environment.getExternalStorageDirectory().usableSpace }
+    SettingsSection("Storage") {
+        Column(Modifier.fillMaxWidth().clickable { editing = true }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Save location", fontWeight = FontWeight.Medium)
+            Text("Movies, Pictures and Music / $folder", color = Pt.Blue, fontSize = 14.sp)
+            Text("${Recordings.size(free)} free", color = Pt.Muted, fontSize = 13.sp)
+        }
+    }
+    if (editing) {
+        var text by remember { mutableStateOf(folder) }
+        AlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text("Save folder name") },
+            text = { OutlinedTextField(text, { text = it }, singleLine = true, supportingText = { Text("Existing files stay in the old folder") }) },
+            confirmButton = { TextButton({ Settings.setFolder(ctx, text); folder = Settings.folder(ctx); editing = false }) { Text("Save") } },
+            dismissButton = { TextButton({ editing = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun AboutSection() {
+    val ctx = LocalContext.current
+    val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "" }
+    SettingsSection("About") {
+        Column(Modifier.fillMaxWidth().clickable {
+            ctx.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Allow background activity", fontWeight = FontWeight.Medium)
+            Text("Stops the system from ending a long recording", color = Pt.Muted, fontSize = 13.sp)
+        }
+        Column(Modifier.fillMaxWidth().clickable {
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Try Pixel Tape, a free screen recorder.")
+            ctx.startActivity(Intent.createChooser(send, null))
+        }) { Text("Share app", fontWeight = FontWeight.Medium) }
+        Row { Text("Version", Modifier.weight(1f), fontWeight = FontWeight.Medium); Text(version, color = Pt.Muted) }
     }
 }
