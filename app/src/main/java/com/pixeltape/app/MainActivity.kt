@@ -195,7 +195,7 @@ private fun AppRoot(autoRecord: Boolean, autoShot: Boolean, openTools: Boolean, 
 
     fun setBall(on: Boolean) {
         when {
-            !on -> { update(settings.copy(ball = false)); ctx.startService(BallService.quitIntent(ctx)) }
+            !on -> { update(settings.copy(ball = false)); ctx.startService(BallService.ballOffIntent(ctx)) }
             android.provider.Settings.canDrawOverlays(ctx) -> {
                 update(settings.copy(ball = true))
                 ContextCompat.startForegroundService(ctx, BallService.startIntent(ctx))
@@ -209,11 +209,24 @@ private fun AppRoot(autoRecord: Boolean, autoShot: Boolean, openTools: Boolean, 
     // The ball can be turned off from its notification; pick that up when the app is shown again.
     LifecycleResumeEffect(Unit) {
         settings = Settings.load(ctx)
+        // Exit in the bar stops the service; bring the bar back whenever the app is shown again.
+        val granted = Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (settings.notifBar && granted) ContextCompat.startForegroundService(ctx, BallService.startIntent(ctx))
         onPauseOrDispose { }
     }
-    LaunchedEffect(Unit) {
-        if (settings.ball && android.provider.Settings.canDrawOverlays(ctx)) {
-            ContextCompat.startForegroundService(ctx, BallService.startIntent(ctx))
+    // The control bar needs the notification permission on Android 13+; ask once when the bar is on.
+    val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (settings.notifBar) ContextCompat.startForegroundService(ctx, BallService.startIntent(ctx))
+    }
+    LaunchedEffect(settings.notifBar) {
+        val ball = settings.ball && android.provider.Settings.canDrawOverlays(ctx)
+        when {
+            settings.notifBar && Build.VERSION.SDK_INT >= 33 &&
+                ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED ->
+                notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
+            settings.notifBar || ball -> ContextCompat.startForegroundService(ctx, BallService.startIntent(ctx))
+            else -> ctx.startService(BallService.ballOffIntent(ctx)) // bar switched off: stops the service unless the ball needs it
         }
     }
 

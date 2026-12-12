@@ -70,20 +70,57 @@ class BallService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_QUIT) {
-            Settings.save(this, Settings.load(this).copy(ball = false))
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            // Exit in the bar: ball off and service stopped. The notifBar setting stays, so the bar returns when the app is opened.
+            ACTION_QUIT -> {
+                Settings.save(this, Settings.load(this).copy(ball = false))
+                stopSelf()
+            }
+            // Ball switch off: keep running for the bar if it is on.
+            ACTION_BALL_OFF -> {
+                removeBall()
+                if (!Settings.load(this).notifBar) stopSelf()
+            }
+            else -> if (!started) start() else syncBall()
         }
-        if (ball == null) show()
         return START_NOT_STICKY
     }
 
-    private fun show() {
-        // Without the permission addView throws; the UI only starts this service after it is granted.
-        if (!AndroidSettings.canDrawOverlays(this)) { stopSelf(); return }
+    private var started = false
+
+    /** Runs while the bar or the ball is on: the bar stays in the shade until Exit, the ball needs the overlay permission. */
+    private fun start() {
+        started = true
         ServiceCompat.startForeground(this, NOTIF_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         wm = getSystemService(WindowManager::class.java)
+        startShake()
+        val s = CoroutineScope(Dispatchers.Main)
+        scope = s
+        s.launch {
+            RecorderState.phase.collect { phase ->
+                if (phase != Phase.IDLE) closeMenu()
+                // Delayed: the recorder removes its foreground notification just after it reports IDLE.
+                else handler.postDelayed({ getSystemService(NotificationManager::class.java).notify(NOTIF_ID, notification()) }, 600)
+                // Screenshots always hide the ball; recordings only when the user asks for it.
+                ball?.visibility = if (phase == Phase.IDLE || (phase != Phase.SHOT && !Settings.load(this@BallService).hideBall)) View.VISIBLE else View.GONE
+            }
+        }
+        syncBall()
+    }
+
+    private fun syncBall() {
+        // Without the permission addView throws.
+        if (ball == null && Settings.load(this).ball && AndroidSettings.canDrawOverlays(this)) showBall()
+    }
+
+    private fun removeBall() {
+        scrim?.let { runCatching { wm.removeView(it) } }
+        scrim = null
+        ball?.let { runCatching { wm.removeView(it) } }
+        ball = null
+    }
+
+    private fun showBall() {
 
         val view = View(this).apply {
             val body = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF2F6BFF.toInt(), 0xFF6A2BFF.toInt()))
@@ -108,18 +145,7 @@ class BallService : Service() {
             view.post { view.systemGestureExclusionRects = listOf(Rect(0, 0, view.width, view.height)) }
         }
 
-        startShake()
-        val s = CoroutineScope(Dispatchers.Main)
-        scope = s
-        s.launch {
-            RecorderState.phase.collect { phase ->
-                if (phase != Phase.IDLE) closeMenu()
-                // Delayed: the recorder removes its foreground notification just after it reports IDLE.
-                else handler.postDelayed({ getSystemService(NotificationManager::class.java).notify(NOTIF_ID, notification()) }, 600)
-                // Screenshots always hide the ball; recordings only when the user asks for it.
-                view.visibility = if (phase == Phase.IDLE || (phase != Phase.SHOT && !Settings.load(this@BallService).hideBall)) View.VISIBLE else View.GONE
-            }
-        }
+        view.visibility = if (RecorderState.phase.value == Phase.IDLE) View.VISIBLE else View.GONE
     }
 
     private fun overlayParams(w: Int, h: Int) = WindowManager.LayoutParams(
@@ -373,6 +399,7 @@ class BallService : Service() {
 
     companion object {
         private const val ACTION_QUIT = "com.pixeltape.app.BALL_QUIT"
+        private const val ACTION_BALL_OFF = "com.pixeltape.app.BALL_OFF"
         private const val CHANNEL = "ball_controls" // new id: an existing channel keeps its old (minimum) importance
         // Same id as RecorderService: one shared notification (Samsung folds two from one app into a collapsed group).
         // While recording it shows the recorder's bar; the ball re-posts its own once recording ends.
@@ -384,6 +411,7 @@ class BallService : Service() {
         private const val RED = 0xFFFF3B3B.toInt()
 
         fun startIntent(ctx: Context) = Intent(ctx, BallService::class.java)
+        fun ballOffIntent(ctx: Context) = Intent(ctx, BallService::class.java).setAction(ACTION_BALL_OFF)
         fun quitIntent(ctx: Context) = Intent(ctx, BallService::class.java).setAction(ACTION_QUIT)
     }
 }

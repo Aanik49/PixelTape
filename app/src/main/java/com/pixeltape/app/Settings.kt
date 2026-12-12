@@ -16,6 +16,7 @@ data class Settings(
     val hideBall: Boolean = true, // hide the floating ball while recording
     val shotPopup: Boolean = true, // toast after a screenshot is saved
     val setupDialog: Boolean = true, // ask for audio and resolution before each recording started from Home
+    val notifBar: Boolean = true, // control bar stays in the notification shade until Exit
     val shake: Boolean = false, // shake the phone to start or stop; runs inside the floating ball service
     val gifMode: Boolean = false, // convert each recording to a GIF (first 30 s) and drop the video
     val menuShot: Boolean = true, // which buttons the floating ball menu shows
@@ -44,6 +45,7 @@ data class Settings(
                 ball = it.getBoolean("ball", false),
                 entireScreen = it.getBoolean("entire_screen", true),
                 theme = it.getInt("theme", 0),
+                notifBar = it.getBoolean("notif_bar", true),
                 shake = it.getBoolean("shake", false),
                 gifMode = it.getBoolean("gif_mode", false),
                 menuShot = it.getBoolean("menu_shot", true),
@@ -64,7 +66,7 @@ data class Settings(
                 .putBoolean("entire_screen", s.entireScreen).putInt("theme", s.theme)
                 .putInt("quality", s.quality).putInt("orientation", s.orientation).putBoolean("hide_ball", s.hideBall)
                 .putBoolean("shot_popup", s.shotPopup).putBoolean("setup_dialog", s.setupDialog)
-                .putBoolean("shake", s.shake).putBoolean("gif_mode", s.gifMode).putBoolean("menu_shot", s.menuShot)
+                .putBoolean("notif_bar", s.notifBar).putBoolean("shake", s.shake).putBoolean("gif_mode", s.gifMode).putBoolean("menu_shot", s.menuShot)
                 .putBoolean("menu_facecam", s.menuFacecam).putBoolean("menu_brush", s.menuBrush).apply()
         }
     }

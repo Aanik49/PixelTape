@@ -347,6 +347,7 @@ class RecorderService : Service() {
     private fun stop() {
         handler.removeCallbacksAndMessages(null)
         hideCountdown()
+        var gifSource: Uri? = null
         when {
             RecorderState.phase.value == Phase.IDLE && recorder == null -> {}
             recorder == null -> cleanup(deleteOutput = true) // stopped during countdown: nothing recorded
@@ -354,7 +355,7 @@ class RecorderService : Service() {
                 recorder?.stop()
                 val saved = outputUri
                 cleanup(deleteOutput = false)
-                if (settings.gifMode && saved != null) toGif(saved)
+                if (settings.gifMode) gifSource = saved
             } catch (_: RuntimeException) {
                 // stop() throws if almost nothing was recorded; the file is unusable then.
                 cleanup(deleteOutput = true)
@@ -362,6 +363,11 @@ class RecorderService : Service() {
             }
         }
         RecorderState.setPhase(Phase.IDLE)
+        // The service stays in the foreground while the GIF is made, or the system freezes the process mid-encode.
+        if (gifSource != null) {
+            notify(notification("Making GIF…", paused = false))
+            return toGif(gifSource)
+        }
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -377,7 +383,11 @@ class RecorderService : Service() {
             } finally { mmr.release() }
             val ok = com.pixeltape.app.ui.ToolOps.gif(app, video, 0, minOf(ms, 30_000L))
             if (ok) app.contentResolver.delete(video, null, null)
-            handler.post { Toast.makeText(app, if (ok) "GIF saved" else "Could not make GIF", Toast.LENGTH_SHORT).show() }
+            handler.post {
+                Toast.makeText(app, if (ok) "GIF saved" else "Could not make GIF", Toast.LENGTH_SHORT).show()
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
         }.start()
     }
 

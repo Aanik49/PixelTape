@@ -322,7 +322,8 @@ fun SettingsScreen(settings: Settings, onChange: (Settings) -> Unit, onBall: (Bo
         SettingsSection("Control") {
             SwitchRow("Recording setup dialog", "Ask for audio and resolution before recording", settings.setupDialog) { onChange(settings.copy(setupDialog = it)) }
             SwitchRow("Hide floating ball while recording", "Keeps the ball out of your video", settings.hideBall) { onChange(settings.copy(hideBall = it)) }
-            SwitchRow("Shake to start or stop", "Works while the floating ball is on", settings.shake) { onChange(settings.copy(shake = it)) }
+            SwitchRow("Notification bar", "Keeps Record, Screenshot, Tools and Home in the shade", settings.notifBar) { onChange(settings.copy(notifBar = it)) }
+            SwitchRow("Shake to start or stop", "Works while the notification bar or ball is on", settings.shake) { onChange(settings.copy(shake = it)) }
             SwitchRow("Pop-up after screenshots", "Show a message when a screenshot is saved", settings.shotPopup) { onChange(settings.copy(shotPopup = it)) }
         }
         SettingsSection("Floating tools") {
